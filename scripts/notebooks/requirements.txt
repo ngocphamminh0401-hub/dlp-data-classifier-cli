@@ -1,0 +1,10 @@
+# Pha 4/5 — fit + calibration (freeze doc mục 5: statsmodels Logit/GLM binomial)
+python_requires >= 3.10
+numpy>=1.26
+pandas>=2.1
+scipy>=1.11
+statsmodels>=0.14
+scikit-learn>=1.3   # chỉ để cross-check accuracy/AUC — KHÔNG thay kiểm định hệ số
+matplotlib>=3.8     # chẩn đoán residual (§4.1 tinh chỉnh k)
+jupyter>=1.0
+jupytext>=1.16      # đồng bộ pha4_fit.py <-> pha4_fit.ipynb

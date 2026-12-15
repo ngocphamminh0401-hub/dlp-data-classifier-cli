@@ -47,10 +47,17 @@ type FileScanTelemetry struct {
 	// ── Pha 8: tín hiệu near-miss under-classification (Nhánh A) ──────────
 	// Đo mức độ "suýt leo thang" — graded, KHÔNG nhị phân. Chỉ quan sát tại
 	// nhánh đã reject/không-escalate; không đổi Level/FinalLevel.
-	EscalationNearMissScore      float64 `json:"escalation_near_miss_score"`       // S1: escalation keyword trong penumbra 300–900B quanh match
-	CompoundNearMissScore        float64 `json:"compound_near_miss_score"`         // S2: compound rule (sẽ nâng cấp) đủ N−1/N điều kiện
-	ValidatorFailInContextCount  int     `json:"validator_fail_in_context_count"`  // S3: format-match fail validator NHƯNG có từ vựng PII gần đó
-	HrSensitiveLexiconNoRuleCount int    `json:"hr_sensitive_lexicon_no_rule_count"` // HR blind-spot: từ vựng HR nhạy cảm có mặt, 0 rule HR engaged
+	EscalationNearMissScore       float64 `json:"escalation_near_miss_score"`         // S1: escalation keyword trong penumbra 300–900B quanh match
+	CompoundNearMissScore         float64 `json:"compound_near_miss_score"`           // S2: compound rule (sẽ nâng cấp) đủ N−1/N điều kiện
+	ValidatorFailInContextCount   int     `json:"validator_fail_in_context_count"`    // S3: format-match fail validator NHƯNG có từ vựng PII gần đó
+	HrSensitiveLexiconNoRuleCount int     `json:"hr_sensitive_lexicon_no_rule_count"` // HR blind-spot: từ vựng HR nhạy cảm có mặt, 0 rule HR engaged
+
+	// ── Pha "Lối B" (2026-09-14): tín hiệu near-miss cho Nhánh B (không có
+	// rule quyết định match) — xem tailieu/ke-hoach-tin-hieu-under-classification-nhanh-A.md
+	// mục kết luận. compound_near_threshold TÁI DÙNG CompoundNearMissScore ở
+	// trên (không thêm field mới) — chỉ 2 counter mới ở đây.
+	AlwaysSecretLexiconHitNoRuleCount int     `json:"always_secret_lexicon_hit_no_rule"` // từ vựng nhóm "luôn SECRET" có mặt, 0 rule nhóm đó match
+	IdentifierVolumeNearGateScore     float64 `json:"identifier_volume_near_gate"`       // count match gần dưới ngưỡng volume_escalation.min_count
 }
 
 // docContextProbeKeywords: từ khóa "tài liệu hướng dẫn / ví dụ / template" —
@@ -82,6 +89,32 @@ var hrSensitiveLexicon = []string{
 	"dân tộc", "dan toc", "tôn giáo", "ton giao", "kết nạp đảng", "ket nap dang",
 	"tiền án", "tien an", "tranh chấp lao động", "tranh chap lao dong",
 	"lương thưởng", "luong thuong", "đánh giá hiệu suất", "danh gia hieu suat",
+}
+
+// alwaysSecretLexicon (Lối B): từ vựng đặc trưng của nhóm rule "luôn SECRET
+// không cần gate" (xem alwaysSecretRuleIDs) — thẻ tín dụng, CVV, OTP, thông
+// tin đăng nhập hệ thống, điều tra gian lận. Dùng để phát hiện văn bản CÓ
+// chủ đề này nhưng KHÔNG rule nào trong nhóm match (nghi thiếu coverage/định
+// dạng khác biệt), cùng khuôn mẫu với hrSensitiveLexicon. Giữ cụm từ dài,
+// tránh từ đơn chung chung (xem bài học "mật" quá rộng ở contract.yaml).
+var alwaysSecretLexicon = []string{
+	"mã cvv", "ma cvv", "mã cvc", "ma cvc", "mã bảo mật thẻ", "ma bao mat the",
+	"mã otp", "ma otp", "mã xác thực giao dịch", "ma xac thuc giao dich",
+	"mật khẩu đăng nhập", "mat khau dang nhap", "connection string",
+	"access token", "api key", "khóa bí mật", "khoa bi mat",
+	"điều tra gian lận", "dieu tra gian lan", "rửa tiền", "rua tien",
+}
+
+// alwaysSecretRuleIDs: nhóm rule "luôn SECRET không cần level_gate" dùng làm
+// mốc "branch A / always-secret" ở scripts/pha2_collect.go (has_always_secret_rule).
+// Health_001 (điều kiện RESTRICTED) CỐ Ý không đưa vào đây — điều kiện phụ
+// thuộc kết quả chấm, phức tạp hóa lexicon probe không cần thiết.
+var alwaysSecretRuleIDs = map[string]bool{
+	"credit_card_001":         true,
+	"cvv_001":                 true,
+	"otp_auth_001":            true,
+	"credentials_001":         true,
+	"fraud_investigation_001": true,
 }
 
 // containsSensitiveContextNear: có từ vựng PII cấu trúc trong ±window byte
@@ -133,6 +166,8 @@ func (t *FileScanTelemetry) Merge(o FileScanTelemetry) {
 	t.CompoundNearMissScore += o.CompoundNearMissScore
 	t.ValidatorFailInContextCount += o.ValidatorFailInContextCount
 	t.HrSensitiveLexiconNoRuleCount += o.HrSensitiveLexiconNoRuleCount
+	t.AlwaysSecretLexiconHitNoRuleCount += o.AlwaysSecretLexiconHitNoRuleCount
+	t.IdentifierVolumeNearGateScore += o.IdentifierVolumeNearGateScore
 	for k, v := range o.KeywordHitNoMatchRules {
 		t.addKeywordHitNoMatch(k, v)
 	}

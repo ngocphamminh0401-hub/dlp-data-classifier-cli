@@ -269,6 +269,72 @@ func TestFileScanTelemetryMerge(t *testing.T) {
 	}
 }
 
+func TestTelemetry_AlwaysSecretLexiconHitNoRule(t *testing.T) {
+	// Không rule nào trong alwaysSecretRuleIDs được nạp → lexicon hit phải
+	// tính là near-miss dù có rule khác (không liên quan) match.
+	r := compileTestRule(&Rule{ID: "t_other", Category: "pii", Level: "INTERNAL",
+		Patterns: []RulePattern{{Regex: `WONTMATCHZZZ`, Confidence: 0.9}}})
+	out := newTestEngine(r).Scan([]byte("khach hang cung cap ma otp qua dien thoai"), 0)
+
+	if out.Telemetry.AlwaysSecretLexiconHitNoRuleCount != 1 {
+		t.Fatalf("AlwaysSecretLexiconHitNoRuleCount = %d, want 1", out.Telemetry.AlwaysSecretLexiconHitNoRuleCount)
+	}
+	if len(out.Matches) != 0 || out.FinalLevel != Public {
+		t.Fatalf("classification changed: matches=%d level=%v", len(out.Matches), out.FinalLevel)
+	}
+}
+
+func TestTelemetry_AlwaysSecretLexiconHitNoRule_NotCountedWhenRuleMatches(t *testing.T) {
+	// Rule "otp_auth_001" (nằm trong alwaysSecretRuleIDs) match trực tiếp →
+	// KHÔNG phải near-miss, không tăng counter.
+	r := compileTestRule(&Rule{ID: "otp_auth_001", Category: "financial", Level: "SECRET",
+		Patterns: []RulePattern{{Regex: `\d{6}`, Confidence: 0.9}}})
+	out := newTestEngine(r).Scan([]byte("ma otp giao dich la 123456"), 0)
+
+	if len(out.Matches) == 0 {
+		t.Fatalf("expected otp_auth_001 to match")
+	}
+	if out.Telemetry.AlwaysSecretLexiconHitNoRuleCount != 0 {
+		t.Fatalf("AlwaysSecretLexiconHitNoRuleCount = %d, want 0 (rule đã match)", out.Telemetry.AlwaysSecretLexiconHitNoRuleCount)
+	}
+}
+
+func TestApplyVolumeEscalation_IdentifierVolumeNearGate(t *testing.T) {
+	r := compileTestRule(&Rule{ID: "t_vol", Category: "pii", Level: "INTERNAL"})
+	r.VolumeEscalation = VolumeEscalation{Thresholds: []VolumeThreshold{
+		{MinCount: 50, EscalateTo: "CONFIDENTIAL", ParsedLevel: Confidential},
+	}}
+	eng := newTestEngine(r)
+
+	var tel FileScanTelemetry
+	newLevel, events := eng.ApplyVolumeEscalation(map[string]int{"t_vol": 40}, Internal, &tel)
+
+	if newLevel != Internal || len(events) != 0 {
+		t.Fatalf("count dưới ngưỡng KHÔNG được escalate: level=%v events=%v", newLevel, events)
+	}
+	if got := tel.IdentifierVolumeNearGateScore; got != 0.8 {
+		t.Fatalf("IdentifierVolumeNearGateScore = %v, want 0.8 (40/50)", got)
+	}
+}
+
+func TestApplyVolumeEscalation_ReachedThreshold_NoNearMissScore(t *testing.T) {
+	r := compileTestRule(&Rule{ID: "t_vol2", Category: "pii", Level: "INTERNAL"})
+	r.VolumeEscalation = VolumeEscalation{Thresholds: []VolumeThreshold{
+		{MinCount: 50, EscalateTo: "CONFIDENTIAL", ParsedLevel: Confidential},
+	}}
+	eng := newTestEngine(r)
+
+	var tel FileScanTelemetry
+	newLevel, events := eng.ApplyVolumeEscalation(map[string]int{"t_vol2": 60}, Internal, &tel)
+
+	if newLevel != Confidential || len(events) != 1 {
+		t.Fatalf("count đạt ngưỡng PHẢI escalate: level=%v events=%v", newLevel, events)
+	}
+	if tel.IdentifierVolumeNearGateScore != 0 {
+		t.Fatalf("IdentifierVolumeNearGateScore = %v, want 0 (đã đạt ngưỡng, không phải near-miss)", tel.IdentifierVolumeNearGateScore)
+	}
+}
+
 // ─── Regression: classification không đổi khi có instrumentation ──────────────
 //
 // Golden snapshot của FinalLevel trên tập input mẫu, chạy với ruleset thật
