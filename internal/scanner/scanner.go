@@ -506,7 +506,7 @@ func (s *Scanner) applyVolumeEscalation(result *ScanResult) {
 		counts[m.RuleID]++
 	}
 
-	newLevel, _ := s.eng.ApplyVolumeEscalation(counts, unmapLevel(result.Level))
+	newLevel, _ := s.eng.ApplyVolumeEscalation(counts, unmapLevel(result.Level), &result.Telemetry)
 	if lvl := mapLevel(newLevel); lvl > result.Level {
 		result.Level = lvl
 		result.LevelName = lvl.String()

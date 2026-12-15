@@ -426,6 +426,22 @@ func (e *Engine) Scan(chunk []byte, baseOffset int64) ScanOutput {
 		}
 	}
 
+	// ── Lối B: always-secret lexicon probe ───────────────────────────────
+	// Từ vựng nhóm rule "luôn SECRET" (thẻ/CVV/OTP/credentials/gian lận) có
+	// mặt NHƯNG không rule nào trong nhóm đó match → nghi thiếu coverage.
+	if containsAnyKeyword(chunk, alwaysSecretLexicon) {
+		alwaysSecretRuleMatched := false
+		for _, m := range allMatches {
+			if alwaysSecretRuleIDs[m.RuleID] {
+				alwaysSecretRuleMatched = true
+				break
+			}
+		}
+		if !alwaysSecretRuleMatched {
+			tel.AlwaysSecretLexiconHitNoRuleCount++
+		}
+	}
+
 	return ScanOutput{
 		Matches:            allMatches,
 		FinalLevel:         finalLevel,
@@ -460,7 +476,12 @@ type VolumeEscalationEvent struct {
 // (caller — scanner — chịu trách nhiệm gộp qua các chunk và dedup).
 //
 // Nguyên tắc No-Downgrade giống compound rules: chỉ nâng level, không hạ.
-func (e *Engine) ApplyVolumeEscalation(counts map[string]int, current ClassificationLevel) (ClassificationLevel, []VolumeEscalationEvent) {
+//
+// tel (có thể nil — caller không quan tâm telemetry) nhận thêm tín hiệu
+// near-miss "Lối B" identifier_volume_near_gate: count gần dưới ngưỡng
+// min_count thấp nhất mà rule CHƯA đạt được (thuần quan sát, không đổi
+// maxLevel/events).
+func (e *Engine) ApplyVolumeEscalation(counts map[string]int, current ClassificationLevel, tel *FileScanTelemetry) (ClassificationLevel, []VolumeEscalationEvent) {
 	maxLevel := current
 	var events []VolumeEscalationEvent
 
@@ -476,11 +497,13 @@ func (e *Engine) ApplyVolumeEscalation(counts map[string]int, current Classifica
 
 		// Thresholds đã sort tăng dần theo MinCount lúc load (xem loadRule).
 		// Duyệt từ cao xuống thấp để lấy bậc cao nhất mà count đạt được.
+		reached := false
 		for i := len(thresholds) - 1; i >= 0; i-- {
 			t := thresholds[i]
 			if count < t.MinCount {
 				continue
 			}
+			reached = true
 			if t.ParsedLevel > maxLevel {
 				maxLevel = t.ParsedLevel
 			}
@@ -490,6 +513,19 @@ func (e *Engine) ApplyVolumeEscalation(counts map[string]int, current Classifica
 				ResultLevel: t.ParsedLevel,
 			})
 			break
+		}
+
+		// Near-miss: count CHƯA đạt threshold thấp nhất (không có threshold
+		// nào reached) → đo mức "gần ngưỡng thấp nhất" theo tỷ lệ.
+		if tel != nil && !reached && len(thresholds) > 0 {
+			lowest := thresholds[0].MinCount
+			if lowest > 0 {
+				grade := float64(count) / float64(lowest)
+				if grade > 1 {
+					grade = 1
+				}
+				tel.IdentifierVolumeNearGateScore += grade
+			}
 		}
 	}
 
